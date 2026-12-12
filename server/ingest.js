@@ -1,8 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { PDFLoader } from "@langchain/community/document_loaders/fs/pdf";
 import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
-import { PineconeStore } from "@langchain/pinecone";
-import { PineconeEmbeddings } from "@langchain/pinecone";
-import { Pinecone } from "@pinecone-database/pinecone";
+import { getPineconeIndex } from "./pinecone.js";
 
 export const ingestData = async (filePath) => {
   const loader = new PDFLoader(filePath);
@@ -11,18 +10,17 @@ export const ingestData = async (filePath) => {
   const splitter = new RecursiveCharacterTextSplitter({ chunkSize: 1000, chunkOverlap: 200 });
   const chunks = await splitter.splitDocuments(docs);
 
-  const pc = new Pinecone({ apiKey: process.env.PINECONE_API_KEY });
-  const index = pc.Index(process.env.PINECONE_INDEX);
-
-  const embeddings = new PineconeEmbeddings({ model: "llama-text-embed-v2" });
-  const store = await PineconeStore.fromExistingIndex(embeddings, {
-    pineconeIndex: index,
-  });
-
+  const index = getPineconeIndex();
+  const documentId = randomUUID();
   const BATCH_SIZE = 96;
   for (let i = 0; i < chunks.length; i += BATCH_SIZE) {
     const batch = chunks.slice(i, i + BATCH_SIZE);
-    await store.addDocuments(batch);
+    await index.documents.upsert({
+      documents: batch.map((chunk, batchIndex) => ({
+        _id: `${documentId}#${i + batchIndex}`,
+        chunk_text: chunk.pageContent,
+      })),
+    });
   }
   console.log("✅ Ingestion Complete!");
 };

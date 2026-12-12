@@ -1,51 +1,23 @@
 import { tool } from "langchain";
 import { z } from "zod";
-import { PineconeStore } from "@langchain/pinecone";
-import { PineconeEmbeddings } from "@langchain/pinecone";
-import { Pinecone as PineconeClient } from "@pinecone-database/pinecone";
-
-let vectorStore;
-
-const getVectorStore = async () => {
-  if (vectorStore) return vectorStore;
-
-  const apiKey = process.env.PINECONE_API_KEY;
-  const indexName = process.env.PINECONE_INDEX;
-
-  if (!apiKey) {
-    throw new Error("Missing PINECONE_API_KEY");
-  }
-  if (!indexName) {
-    throw new Error("Missing PINECONE_INDEX");
-  }
-
-  const pc = new PineconeClient({ apiKey });
-  const index = pc.Index(indexName);
-
-  // This MUST match the embedding model used during ingestion
-  const embeddings = new PineconeEmbeddings({
-    model: "llama-text-embed-v2",
-  });
-
-  vectorStore = await PineconeStore.fromExistingIndex(embeddings, {
-    pineconeIndex: index,
-  });
-
-  return vectorStore;
-};
+import { getPineconeIndex } from "./pinecone.js";
 
 export const searchKnowledgeBase = tool(
   async ({ query }) => {
     console.log(`🔍 Agent is searching Pinecone for: "${query}"`);
 
-    const store = await getVectorStore();
-
-    // We fetch the top 10 most similar chunks
-    const results = await store.similaritySearch(query, 10);
+    const result = await getPineconeIndex().documents.search({
+      topK: 10,
+      scoreBy: [{ type: "embed", fields: ["chunk_text"], query }],
+      includeFields: ["chunk_text"],
+    });
+    const results = result.matches.filter(
+      (match) => typeof match.chunk_text === "string"
+    );
 
     // For demo purposes
     results.forEach((r, i) => {
-      console.log(`Result ${i + 1}:`, r.pageContent.slice(0, 200));
+      console.log(`Result ${i + 1}:`, r.chunk_text.slice(0, 200));
     });
 
     if (results.length === 0) {
@@ -53,7 +25,7 @@ export const searchKnowledgeBase = tool(
     }
 
     // Join the chunks so the LLM can read them as one context block
-    return results.map((doc) => doc.pageContent).join("\n\n---\n\n");
+    return results.map((doc) => doc.chunk_text).join("\n\n---\n\n");
   },
   {
     name: "search_knowledge_base",
